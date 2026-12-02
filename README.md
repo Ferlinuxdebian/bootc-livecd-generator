@@ -54,6 +54,8 @@ Containerfile  →  FROM ghcr.io/usuario/minha-imagem:latest
    │
    │  adiciona apenas: Anaconda WebUI, livesys, dmsquash-live,
    │                   Firefox, ferramentas de instalação
+   │  detecta o desktop (GNOME/MATE/KDE/...) e grava o autologin
+   │  no gerenciador de login definido no build.conf
    ▼
 imagem live local  →  image-builder  →  output/<IMAGE_NAME>.iso
 ```
@@ -128,7 +130,7 @@ O build começa no push.
 ```bash
 IMAGE_NAME=bootc-gnome-minimal-f45
 LINK_DA_IMAGEM_PERSONALIZADA=ghcr.io/ferlinuxdebian/bootc-gnome-minimal-f45:latest
-SESSAO_GRAFICA=gnome
+GERENCIADOR_DE_LOGIN=auto
 ASSINADA_COM_CONSIG=true
 ```
 
@@ -136,7 +138,7 @@ ASSINADA_COM_CONSIG=true
 | --- | --- |
 | `IMAGE_NAME` | Nome da imagem live local. Também vira o nome do ISO: `output/<IMAGE_NAME>.iso`. Use só minúsculas, números, ponto, hífen e sublinhado. |
 | `LINK_DA_IMAGEM_PERSONALIZADA` | Link **completo** da imagem bootc que será a **base do live** e o sistema **instalado**: `registro/repositório:tag` ou `registro/repositório@sha256:...`. **Ela precisa ter ambiente gráfico.** |
-| `SESSAO_GRAFICA` | Sessão que o `livesys` deve configurar. Precisa ser a mesma área de trabalho da imagem: `gnome`, `kde`, `xfce`, `cinnamon`, `mate`, `lxqt`, `budgie`, `cosmic`, `i3`, `lxde`, `miraclewm`, `soas` ou `sway`. |
+| `GERENCIADOR_DE_LOGIN` | Gerenciador de login (display manager) da imagem: `auto` (detecta), `gdm`, `sddm`, `lightdm`, `lxdm`, `plasmalogin`, `greetd` ou `cosmic-greeter`. A sessão gráfica (GNOME, MATE, KDE, XFCE...) é detectada automaticamente na imagem. |
 | `ASSINADA_COM_CONSIG` | `true` exige que a imagem seja assinada na instalação. `false` aceita qualquer imagem. Se a sua imagem não for assinada, use `false`. |
 
 Exemplo com uma imagem GNOME:
@@ -144,7 +146,7 @@ Exemplo com uma imagem GNOME:
 ```bash
 IMAGE_NAME=minha-imagem-live
 LINK_DA_IMAGEM_PERSONALIZADA=ghcr.io/joao/minha-imagem:latest
-SESSAO_GRAFICA=gnome
+GERENCIADOR_DE_LOGIN=gdm
 ASSINADA_COM_CONSIG=false
 ```
 
@@ -153,9 +155,32 @@ Exemplo com uma imagem KDE:
 ```bash
 IMAGE_NAME=minha-imagem-kde-live
 LINK_DA_IMAGEM_PERSONALIZADA=ghcr.io/joao/minha-imagem-kde:latest
-SESSAO_GRAFICA=kde
+GERENCIADOR_DE_LOGIN=sddm
 ASSINADA_COM_CONSIG=false
 ```
+
+### Exemplo: MATE com SDDM
+
+Se a sua imagem tem MATE e usa **SDDM** (em vez do LightDM padrão dos spins
+MATE), configure apenas o gerenciador de login:
+
+```bash
+IMAGE_NAME=minha-imagem-mate-live
+LINK_DA_IMAGEM_PERSONALIZADA=ghcr.io/joao/minha-imagem-mate:latest
+GERENCIADOR_DE_LOGIN=sddm
+ASSINADA_COM_CONSIG=false
+```
+
+O desktop MATE é detectado sozinho (`/usr/share/xsessions/mate.desktop`). O
+script grava o drop-in de autologin do SDDM
+(`/etc/sddm.conf.d/99-live-autologin.conf` com `Session=mate.desktop`), porque
+o `livesys-mate` do Fedora só configura o LightDM.
+
+> **A sessão gráfica não é mais perguntada no `build.conf`.** O script
+> `container/live-login.sh` detecta o desktop automaticamente e usa o
+> `GERENCIADOR_DE_LOGIN` para saber onde gravar o autologin do `liveuser`.
+> O log do build mostra a detecção, por exemplo:
+> `Sessão gráfica detectada: mate (livesys: mate)`.
 
 > **Lembre-se:** se a imagem não tiver desktop, o live não funciona. Esse é o
 > requisito mais importante deste projeto.
@@ -202,7 +227,10 @@ sudo just build
 ## 6. Como usar o live
 
 - O usuário é `liveuser`, com autologin e `sudo` sem senha.
-- A sessão gráfica é a mesma da sua imagem (GNOME, KDE, XFCE...).
+- A sessão gráfica é a mesma da sua imagem (GNOME, MATE, KDE, XFCE...), detectada
+  automaticamente no build.
+- O autologin é gravado no gerenciador de login definido em
+  `GERENCIADOR_DE_LOGIN`.
 - O instalador aparece no dash e como **Install to Hard Drive** / **Instalar no
   disco rígido** (também em `~/Desktop/install-fedora.desktop`).
 - Clicar no ícone abre o **Anaconda WebUI** no Firefox.
@@ -221,7 +249,8 @@ sudo just build
 | Requisito | Por quê |
 | --- | --- |
 | Ambiente gráfico instalado | O live é a sua imagem; sem desktop, não há sessão para o Anaconda WebUI. |
-| Gerenciador de display (GDM/SDDM/LightDM/...) | O `livesys` configura o autologin do `liveuser`. |
+| Gerenciador de login (GDM/SDDM/LightDM/...) | O `liveuser` precisa de autologin; informe-o em `GERENCIADOR_DE_LOGIN` (ou use `auto`). |
+| Sessão gráfica reconhecida | O desktop é detectado automaticamente; precisa ser uma sessão suportada pelo `livesys`. |
 | Base Fedora | O container instala pacotes com `dnf`. |
 | Imagem pública | O GitHub Actions precisa baixar a imagem. |
 | Imagem bootc válida | O `image-builder` usa os labels e o kernel da imagem. |
@@ -278,9 +307,15 @@ A imagem em `LINK_DA_IMAGEM_PERSONALIZADA` não tem desktop instalado. Crie ou
 use uma imagem bootc com GNOME/KDE/XFCE antes de gerar o live.
 
 **O ISO inicia, mas não aparece o instalador**
-A sessão gráfica do live não subiu ou o `SESSAO_GRAFICA` não corresponde ao
-desktop da imagem. Confira o valor no `build.conf` (`gnome`, `kde`, `xfce`...)
-e veja o log do boot (`journalctl`).
+A sessão gráfica do live não subiu ou o autologin não foi configurado. Confira
+no log do build a linha `Sessão gráfica detectada: ...` e veja se o
+`GERENCIADOR_DE_LOGIN` corresponde ao gerenciador real da imagem
+(`gdm`, `sddm`, `lightdm`, ...). Depois, veja o log do boot (`journalctl`).
+
+**A imagem usa MATE com SDDM. Vai funcionar?**
+Sim. Use `GERENCIADOR_DE_LOGIN=sddm`. O MATE é detectado automaticamente e o
+projeto grava o autologin do SDDM, que o `livesys-mate` sozinho não faria
+(ele configura apenas LightDM).
 
 **O build falha com `mount: /run/osbuild/containers/storage: permission denied`**
 O workflow precisa rodar no Ubuntu 24.04. Ele já está fixado em

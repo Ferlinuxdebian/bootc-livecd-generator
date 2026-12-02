@@ -77,7 +77,7 @@ CONF_NAME="$(basename "$CONF")"
 IMAGE_NAME=""
 LINK=""
 ASSINADA=""
-SESSAO="gnome"
+LOGIN_MANAGER="auto"
 
 ler_config() {
     local raw linha chave valor numero=0
@@ -115,9 +115,9 @@ ler_config() {
             IMAGE_NAME)                   IMAGE_NAME="$valor" ;;
             LINK_DA_IMAGEM_PERSONALIZADA) LINK="$valor" ;;
             ASSINADA_COM_CONSIG)          ASSINADA="${valor,,}" ;;
-            SESSAO_GRAFICA)               SESSAO="${valor,,}" ;;
+            GERENCIADOR_DE_LOGIN)         LOGIN_MANAGER="${valor,,}" ;;
             *)
-                erro "$CONF_NAME, linha $numero: chave desconhecida '$chave'. Use IMAGE_NAME, LINK_DA_IMAGEM_PERSONALIZADA, ASSINADA_COM_CONSIG e SESSAO_GRAFICA."
+                erro "$CONF_NAME, linha $numero: chave desconhecida '$chave'. Use IMAGE_NAME, LINK_DA_IMAGEM_PERSONALIZADA, ASSINADA_COM_CONSIG e GERENCIADOR_DE_LOGIN."
                 ;;
         esac
     done < "$CONF"
@@ -143,9 +143,9 @@ validar() {
         *) erro "ASSINADA_COM_CONSIG deve ser true ou false (valor: '$ASSINADA')." ;;
     esac
 
-    case "$SESSAO" in
-        budgie|cinnamon|cosmic|gnome|i3|kde|lxde|lxqt|mate|miraclewm|soas|sway|xfce) ;;
-        *) erro "SESSAO_GRAFICA inválida: '$SESSAO'. Use a sessão existente na imagem (gnome, kde, xfce, ...)." ;;
+    case "$LOGIN_MANAGER" in
+        auto|gdm|sddm|lightdm|lxdm|plasmalogin|greetd|cosmic-greeter) ;;
+        *) erro "GERENCIADOR_DE_LOGIN inválido: '$LOGIN_MANAGER'. Use auto, gdm, sddm, lightdm, lxdm, plasmalogin, greetd ou cosmic-greeter." ;;
     esac
 }
 
@@ -169,7 +169,7 @@ construir_live() {
 
     echo "→ Construindo o live a partir da SUA imagem bootc"
     echo "   imagem base (precisa ter ambiente gráfico): $LINK"
-    echo "   sessão gráfica:                             $SESSAO"
+    echo "   gerenciador de login:                       $LOGIN_MANAGER"
     echo "   exige assinatura na instalação:             $ASSINADA"
     echo "   imagem do live:                             $LIVE_IMAGE"
     echo
@@ -179,7 +179,7 @@ construir_live() {
         -t "$LIVE_IMAGE" \
         --build-arg "CONTAINER_NAME=$LINK" \
         --build-arg "ENFORCE_SIGPOLICY=$ASSINADA" \
-        --build-arg "LIVESYS_SESSION=$SESSAO" \
+        --build-arg "LOGIN_MANAGER=$LOGIN_MANAGER" \
         -f "$ROOT_DIR/Containerfile" \
         "$ROOT_DIR"
 }
@@ -243,12 +243,13 @@ if [[ "$MODE" == "check" ]]; then
     echo "$CONF_NAME válido:"
     echo "  IMAGE_NAME=$IMAGE_NAME"
     echo "  LINK_DA_IMAGEM_PERSONALIZADA=$LINK"
-    echo "  SESSAO_GRAFICA=$SESSAO"
+    echo "  GERENCIADOR_DE_LOGIN=$LOGIN_MANAGER"
     echo "  ASSINADA_COM_CONSIG=$ASSINADA"
     echo "  saída: output/$IMAGE_NAME.iso"
     echo
     echo "AVISO: a imagem acima é a BASE do live e precisa ter ambiente gráfico"
     echo "       (GNOME, KDE, XFCE, ...). Este projeto não instala o desktop."
+    echo "       A sessão gráfica será detectada automaticamente na imagem."
     exit 0
 fi
 

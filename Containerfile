@@ -19,8 +19,10 @@ ARG CONTAINER_NAME
 # (equivalente a --enforce-container-sigpolicy no bootc install).
 ARG ENFORCE_SIGPOLICY=false
 
-# Sessão gráfica que o livesys deve configurar (gnome, kde, xfce, ...).
-ARG LIVESYS_SESSION=gnome
+# Gerenciador de login (display manager) usado pela imagem:
+# auto, gdm, sddm, lightdm, lxdm, plasmalogin, greetd ou cosmic-greeter.
+# A sessão gráfica (GNOME, MATE, KDE, ...) é detectada automaticamente.
+ARG LOGIN_MANAGER=auto
 
 # ---------------------------------------------------------------------------
 # Verificação do ambiente gráfico
@@ -46,18 +48,6 @@ RUN found=0; \
         echo "" >&2; \
         exit 1; \
     fi
-
-# ---------------------------------------------------------------------------
-# Sessão do livesys
-# ---------------------------------------------------------------------------
-RUN case "$LIVESYS_SESSION" in \
-        budgie|cinnamon|cosmic|gnome|i3|kde|lxde|lxqt|mate|miraclewm|soas|sway|xfce) ;; \
-        *) \
-            echo "ERRO: LIVESYS_SESSION inválida: '$LIVESYS_SESSION'." >&2; \
-            echo "Use uma sessão existente na imagem (gnome, kde, xfce, ...)." >&2; \
-            exit 1; \
-        ;; \
-    esac
 
 # ---------------------------------------------------------------------------
 # Anaconda WebUI + ferramentas do live
@@ -155,30 +145,21 @@ RUN mv /usr/share/anaconda/list-harddrives-stub /usr/bin/list-harddrives && \
     rm -f /usr/lib/systemd/system-generators/systemd-gpt-auto-generator
 
 # ---------------------------------------------------------------------------
-# Sessão live
+# Sessão live + autologin no gerenciador de login
 # ---------------------------------------------------------------------------
-# livesys-scripts cria o liveuser, configura autologin no gerenciador de
-# display e adiciona o instalador ao dash/área de trabalho.
-RUN printf 'livesys_session="%s"\n' "$LIVESYS_SESSION" > /etc/sysconfig/livesys
+# Detecta o desktop da imagem (GNOME, MATE, KDE, XFCE, ...) e configura o
+# autologin do liveuser no gerenciador informado em GERENCIADOR_DE_LOGIN.
+# Para MATE + SDDM, por exemplo, o livesys-mate sozinho configuraria LightDM;
+# este script grava o drop-in correto do SDDM.
+COPY container/live-login.sh /usr/local/bin/live-login
+RUN chmod +x /usr/local/bin/live-login && \
+    /usr/local/bin/live-login "$LOGIN_MANAGER"
 
 # O liveinst fica visível mesmo antes do livesys rodar.
 RUN sed -i 's/^NoDisplay=true/NoDisplay=false/' /usr/share/applications/liveinst.desktop
 
-# Sobe em graphical.target (o gerenciador de display da própria imagem).
+# Sobe em graphical.target; o display-manager.service já foi definido acima.
 RUN ln -sf /usr/lib/systemd/system/graphical.target /etc/systemd/system/default.target
-
-# Se a imagem não tiver o display-manager.service habilitado, tenta habilitar
-# o primeiro gerenciador de display conhecido que existir nela.
-RUN if [ ! -e /etc/systemd/system/display-manager.service ] && \
-       [ ! -e /usr/lib/systemd/system/display-manager.service ]; then \
-        for dm in gdm sddm lightdm lxdm greetd cosmic-greeter; do \
-            if [ -e "/usr/lib/systemd/system/${dm}.service" ]; then \
-                ln -sf "/usr/lib/systemd/system/${dm}.service" \
-                    /etc/systemd/system/display-manager.service; \
-                break; \
-            fi; \
-        done; \
-    fi
 
 # O livesys cria o liveuser e o autologin antes do display-manager iniciar.
 RUN mkdir -p /etc/systemd/system/multi-user.target.wants && \
