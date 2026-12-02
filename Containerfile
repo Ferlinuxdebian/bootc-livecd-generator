@@ -1,95 +1,70 @@
-FROM quay.io/fedora/fedora-bootc:45
-
-# Imagem bootc que será instalada pelo ISO. O ambiente live em si é construído
-# a partir do fedora-bootc + GNOME + Anaconda, independentemente da imagem
-# instalada.
+# ----------------------------------------------------------------------------
+# Container MÍNIMO do live.
+#
+# A base é a PRÓPRIA imagem bootc do usuário (LINK_DA_IMAGEM_PERSONALIZADA).
+# Nada da área de trabalho é reinstalado: o live herda o GNOME/KDE/XFCE etc.
+# que já existe na imagem. Aqui só entram o Anaconda WebUI e o suporte a live.
+#
+# ⚠️  A imagem base PRECISA ter ambiente gráfico. Sem GNOME/KDE/XFCE (ou
+#     outro desktop), o live não abre o instalador. O build falha de
+#     propósito nesse caso, com uma mensagem explicando o problema.
+# ----------------------------------------------------------------------------
 ARG CONTAINER_NAME=quay.io/fedora/fedora-bootc:45
+FROM ${CONTAINER_NAME}
 
-# Quando "true", exige que a política de contêineres requeira assinaturas
+# Redeclarado para uso nos RUNs abaixo.
+ARG CONTAINER_NAME
+
+# Quando "true", exige a política de assinaturas de contêiner na instalação
 # (equivalente a --enforce-container-sigpolicy no bootc install).
 ARG ENFORCE_SIGPOLICY=false
 
-# --- Sessão live do GNOME -----------------------------------------------------
-# GNOME mínimo: instala apenas os pacotes *obrigatórios* do grupo de comps
-# (@gnome-desktop), sem a suíte de aplicativos padrão (Caixas, Mapas, Clima,
-# Agenda, Fotos, ...). Também exclui a loja de aplicativos, o editor de
-# texto, o tour, o painel de controle dos pais e o visualizador de ajuda, que
-# não são desejados nesta imagem live.
-# O livesys-scripts cria o liveuser, habilita o autologin no GDM e expõe o
-# atalho do Anaconda no dash do GNOME.
-RUN dnf install -qy \
-    --setopt=group_package_types=mandatory \
-    --exclude=gnome-software \
-    --exclude=gnome-text-editor \
-    --exclude=gnome-tour \
-    --exclude=malcontent-control \
-    --exclude=yelp \
-    @gnome-desktop \
-    f45-backgrounds-base \
-    f45-backgrounds-gnome \
-    fedora-workstation-backgrounds \
-    livesys-scripts \
-    sudo \
-    NetworkManager-wifi \
-    wpa_supplicant \
-    xdg-desktop-portal-gnome \
-    xdg-user-dirs-gtk \
-    gvfs-fuse \
-    gnome-keyring \
-    pipewire \
-    pipewire-pulseaudio \
-    pipewire-alsa \
-    wireplumber
+# Sessão gráfica que o livesys deve configurar (gnome, kde, xfce, ...).
+ARG LIVESYS_SESSION=gnome
 
-# --- Ferramentas do live -----------------------------------------------------
-# Ferramentas de disco, editores, navegador, agente de integração com o host e
-# utilitários incluídos na sessão live.
-RUN dnf install -qy \
-    gdisk \
-    gparted \
-    btrfs-progs \
-    fsarchiver \
-    partclone \
-    smartmontools \
-    lshw \
-    firefox \
-    featherpad \
-    micro \
-    ddrescue \
-    nautilus \
-    libnma \
-    ibus-typing-booster \
-    ibus-gtk4 \
-    pciutils \
-    kmscon-freetype \
-    unzip \
-    zip \
-    spice-vdagent \
-    podman \
-    skopeo \
-    NetworkManager-tui \
-    bootc \
-    fpaste \
-    sysfsutils \
-    git \
-    tree \
-    ripgrep \
-    btop \
-    tmux \
-    flatpak \
-    libdnf5-plugin-appstream \
-    dnf5-plugins \
-    just \
-    gum \
-    ptyxis
+# ---------------------------------------------------------------------------
+# Verificação do ambiente gráfico
+# ---------------------------------------------------------------------------
+# Falha cedo (com mensagem clara) se a imagem não tiver um desktop instalado.
+# Procura arquivos de sessão em /usr/share/wayland-sessions e/ou
+# /usr/share/xsessions, que existem em qualquer ambiente gráfico real.
+RUN found=0; \
+    for dir in /usr/share/wayland-sessions /usr/share/xsessions; do \
+        for file in "$dir"/*.desktop; do \
+            [ -e "$file" ] && found=1; \
+        done; \
+    done; \
+    if [ "$found" -eq 0 ]; then \
+        echo "" >&2; \
+        echo "==============================================================" >&2; \
+        echo " ERRO: a imagem bootc não tem ambiente gráfico." >&2; \
+        echo "" >&2; \
+        echo " Este projeto gera um LIVE a partir da sua imagem, então ela" >&2; \
+        echo " precisa ter GNOME, KDE, XFCE ou outro desktop já instalado." >&2; \
+        echo " Instale a área de trabalho na imagem e gere o live novamente." >&2; \
+        echo "==============================================================" >&2; \
+        echo "" >&2; \
+        exit 1; \
+    fi
 
-# --- Instalador Anaconda WebUI -----------------------------------------------
-# De propósito, NÃO instalamos o anaconda-install-img-deps: esse metapacote é
-# destinado a imagens boot.iso geradas pelo lorax e puxa o gnome-kiosk, que
-# esta imagem live não usa (a WebUI roda dentro da sessão GNOME pelo ícone do
-# liveinst). O anaconda-install-env-deps traz as ferramentas de armazenamento e
-# de sistemas de arquivos de que o instalador precisa; os pacotes abaixo são o
-# subconjunto do img-deps usado neste fluxo.
+# ---------------------------------------------------------------------------
+# Sessão do livesys
+# ---------------------------------------------------------------------------
+RUN case "$LIVESYS_SESSION" in \
+        budgie|cinnamon|cosmic|gnome|i3|kde|lxde|lxqt|mate|miraclewm|soas|sway|xfce) ;; \
+        *) \
+            echo "ERRO: LIVESYS_SESSION inválida: '$LIVESYS_SESSION'." >&2; \
+            echo "Use uma sessão existente na imagem (gnome, kde, xfce, ...)." >&2; \
+            exit 1; \
+        ;; \
+    esac
+
+# ---------------------------------------------------------------------------
+# Anaconda WebUI + ferramentas do live
+# ---------------------------------------------------------------------------
+# anaconda-install-env-deps (e NÃO anaconda-install-img-deps) evita puxar o
+# gnome-kiosk: o instalador roda dentro da sessão gráfica que já existe na
+# imagem do usuário. Firefox é necessário para abrir a WebUI via liveinst.
 RUN dnf install -qy \
     anaconda \
     anaconda-install-env-deps \
@@ -117,29 +92,29 @@ RUN dnf install -qy \
     python3-pam \
     mesa-dri-drivers \
     default-fonts-core-sans \
-    jq
-
-# estas são ferramentas de compilação necessárias. Se você usar um container
-# de compilação separado, elas devem ser instaladas nele
-RUN dnf install -qy \
+    livesys-scripts \
+    sudo \
+    firefox \
+    jq \
     xorrisofs \
-    squashfs-tools
-
-RUN dnf clean all
+    squashfs-tools \
+    && dnf clean all
 
 # Cria os usuários/grupos declarados nos arquivos sysusers.d dos pacotes
-# (polkitd, systemd-coredump, tss, ...) em tempo de compilação. Na imagem live,
-# o systemd-sysusers.service pode ser pulado pela condição ConditionNeedsUpdate=,
-# deixando por exemplo o polkitd indefinido e fazendo o polkit.service falhar
-# com "Failed to determine credentials for user 'polkitd'".
+# (polkitd, systemd-coredump, tss, ...) em tempo de compilação. No live, o
+# systemd-sysusers.service pode ser pulado pela condição ConditionNeedsUpdate=,
+# deixando por exemplo o polkitd indefinido.
 RUN systemd-sysusers
 
-# O comando kickstart `bootc` do Anaconda (F45) não expõe a opção
-# --enforce-container-sigpolicy, mas o bootc lê a configuração de instalação em
-# /etc/bootc/install no ambiente live. Quando ENFORCE_SIGPOLICY=true, exigimos
-# que o /etc/containers/policy.json requeira assinaturas; sem uma política que
-# faça isso, o pull da imagem é rejeitado (a política padrão do Fedora usa
-# insecureAcceptAnything).
+# ---------------------------------------------------------------------------
+# Assinatura de contêiner na instalação (opcional)
+# ---------------------------------------------------------------------------
+# O comando kickstart `bootc` do Anaconda não expõe
+# --enforce-container-sigpolicy, mas o bootc lê /etc/bootc/install no ambiente
+# live. Quando ENFORCE_SIGPOLICY=true, ativamos a exigência por drop-in.
+#
+# Isto NÃO assina a imagem: apenas exige que a política de /etc/containers/
+# policy.json aprove a assinatura no momento do bootc install.
 RUN mkdir -p /etc/bootc/install && \
     if [ "$ENFORCE_SIGPOLICY" = "true" ]; then \
         printf '[install]\nenforce-container-sigpolicy = true\n' \
@@ -148,110 +123,100 @@ RUN mkdir -p /etc/bootc/install && \
         rm -f /etc/bootc/install/50-enforce-sigpolicy.toml; \
     fi
 
-# Usa o papel de parede padrão do Fedora 45 na sessão live (variantes clara e
-# escura na área de trabalho e a mesma imagem na tela de bloqueio).
-RUN cat > /usr/share/glib-2.0/schemas/90-fedora-background.gschema.override <<'EOF'
-[org.gnome.desktop.background]
-picture-uri='file:///usr/share/backgrounds/f45/default/f45-01-day.jxl'
-picture-uri-dark='file:///usr/share/backgrounds/f45/default/f45-01-night.jxl'
-
-[org.gnome.desktop.screensaver]
-picture-uri='file:///usr/share/backgrounds/f45/default/f45-01-day.jxl'
-EOF
-
-RUN glib-compile-schemas /usr/share/glib-2.0/schemas
-
+# ---------------------------------------------------------------------------
+# Configuração do ISO
+# ---------------------------------------------------------------------------
 RUN mkdir -p /boot/efi && cp -ra /usr/lib/efi/*/*/EFI /boot/efi
 
-# ---
+RUN mkdir -p /usr/lib/image-builder/bootc && \
+    printf '%s\n' \
+        'label: "Fedora-bootc-Live"' \
+        'grub2:' \
+        '  timeout: 10' \
+        '  entries:' \
+        '    - name: "Iniciar imagem bootc Live (sua imagem)"' \
+        '      linux: ${kernelpath} ${root}' \
+        '      initrd: ${initrdpath}' \
+        > /usr/lib/image-builder/bootc/iso.yaml
 
-# algumas configurações para o nosso ISO
+# O instalador instala a mesma imagem que deu origem ao live.
+RUN printf '%s\n' \
+    "bootc --source-imgref registry:${CONTAINER_NAME} --target-imgref ${CONTAINER_NAME}" \
+    > /usr/share/anaconda/interactive-defaults.ks
 
-RUN mkdir -p /usr/lib/image-builder/bootc
-
-# Entrada única: sessão GNOME mínima, rodando direto do pendrive (dmsquash-live).
-# Nada é copiado para a RAM. O instalador é iniciado pelo ícone da área de
-# trabalho e roda dentro da sessão GNOME (sem gnome-kiosk).
-RUN cat <<'EOF' > /usr/lib/image-builder/bootc/iso.yaml
-label: "Fedora-bootc-Live"
-grub2:
-  timeout: 10
-  entries:
-    - name: "Instalar Imagem BOOTC personalizada Live com GNOME"
-      linux: ${kernelpath} ${root}
-      initrd: ${initrdpath}
-EOF
-
-# algumas configurações para o anaconda
-
-COPY <<EOT /usr/share/anaconda/interactive-defaults.ks
-bootc --source-imgref registry:${CONTAINER_NAME} --target-imgref ${CONTAINER_NAME}
-EOT
-
-# ---
-
-# estas coisas normalmente são feitas pelo `lorax` para o `anaconda` funcionar;
-# isto é o mínimo necessário
-
+# ---------------------------------------------------------------------------
+# Ajustes que normalmente o lorax faria para o Anaconda
+# ---------------------------------------------------------------------------
 RUN echo "install:x:0:0:root:/root:/usr/libexec/anaconda/run-anaconda" >> /etc/passwd && \
     echo "install::14438:0:99999:7:::" >> /etc/shadow && \
     passwd -d root
 
 RUN mv /usr/share/anaconda/list-harddrives-stub /usr/bin/list-harddrives && \
-    rm -v /usr/lib/systemd/system-generators/systemd-gpt-auto-generator
+    rm -f /usr/lib/systemd/system-generators/systemd-gpt-auto-generator
 
-# --- Configuração da sessão live ----------------------------------------------
+# ---------------------------------------------------------------------------
+# Sessão live
+# ---------------------------------------------------------------------------
+# livesys-scripts cria o liveuser, configura autologin no gerenciador de
+# display e adiciona o instalador ao dash/área de trabalho.
+RUN printf 'livesys_session="%s"\n' "$LIVESYS_SESSION" > /etc/sysconfig/livesys
 
-# Diz ao livesys-scripts para configurar uma sessão GNOME.
-RUN printf 'livesys_session="gnome"\n' > /etc/sysconfig/livesys
-
-# Deixa o instalador visível antes mesmo do livesys rodar (o livesys-gnome
-# também renomeia para anaconda.desktop e adiciona aos favoritos do dash).
+# O liveinst fica visível mesmo antes do livesys rodar.
 RUN sed -i 's/^NoDisplay=true/NoDisplay=false/' /usr/share/applications/liveinst.desktop
 
-# Inicia no GNOME em vez do anaconda.target.
-RUN ln -sf /usr/lib/systemd/system/graphical.target /etc/systemd/system/default.target && \
-    ln -sf /usr/lib/systemd/system/gdm.service /etc/systemd/system/display-manager.service
+# Sobe em graphical.target (o gerenciador de display da própria imagem).
+RUN ln -sf /usr/lib/systemd/system/graphical.target /etc/systemd/system/default.target
 
-# O livesys cria o liveuser e o autologin do GDM antes do display-manager iniciar.
+# Se a imagem não tiver o display-manager.service habilitado, tenta habilitar
+# o primeiro gerenciador de display conhecido que existir nela.
+RUN if [ ! -e /etc/systemd/system/display-manager.service ] && \
+       [ ! -e /usr/lib/systemd/system/display-manager.service ]; then \
+        for dm in gdm sddm lightdm lxdm greetd cosmic-greeter; do \
+            if [ -e "/usr/lib/systemd/system/${dm}.service" ]; then \
+                ln -sf "/usr/lib/systemd/system/${dm}.service" \
+                    /etc/systemd/system/display-manager.service; \
+                break; \
+            fi; \
+        done; \
+    fi
+
+# O livesys cria o liveuser e o autologin antes do display-manager iniciar.
 RUN mkdir -p /etc/systemd/system/multi-user.target.wants && \
     ln -sf /usr/lib/systemd/system/livesys.service \
         /etc/systemd/system/multi-user.target.wants/livesys.service && \
     ln -sf /usr/lib/systemd/system/livesys-late.service \
         /etc/systemd/system/multi-user.target.wants/livesys-late.service
 
-# O liveuser é criado no boot pelo livesys; concede sudo sem senha desde já.
+# O liveuser só existe em tempo de boot; concede sudo sem senha desde já.
 RUN printf 'liveuser ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/liveuser && \
     chmod 440 /etc/sudoers.d/liveuser
 
-# O livesys-gnome já coloca o instalador no dash do GNOME. Também deixa um
-# atalho na Área de Trabalho do novo usuário para ambientes que exibem ícones.
+# Atalho na Área de Trabalho do liveuser (o livesys-gnome também adiciona ao
+# dash; aqui deixamos um arquivo para ambientes que mostram ícones).
 RUN mkdir -p /etc/skel/Desktop && \
     cp /usr/share/applications/liveinst.desktop /etc/skel/Desktop/install-fedora.desktop && \
     sed -i 's/^NoDisplay=true/NoDisplay=false/' /etc/skel/Desktop/install-fedora.desktop
 
-# O ISO live não deve tentar atualizar o próprio bootloader nem rodar o firstboot.
+# No live, não atualiza o próprio bootloader, não roda o firstboot e não
+# aplica atualizações da imagem por cima do overlay temporário.
 RUN ln -sf /dev/null /etc/systemd/system/bootloader-update.service && \
-    ln -sf /dev/null /etc/systemd/system/systemd-firstboot.service
+    ln -sf /dev/null /etc/systemd/system/systemd-firstboot.service && \
+    ln -sf /dev/null /etc/systemd/system/bootc-fetch-apply-updates.timer
 
-# O sistema live mantém /etc/yum.repos.d para continuar utilizável para outras
-# tarefas. O Anaconda instala a partir da origem bootc no registro de
-# contêineres, não desses repositórios.
-
-RUN mkdir "$(realpath /root)" && \
+# ---------------------------------------------------------------------------
+# initramfs com suporte a live (dmsquash-live) e Anaconda
+# ---------------------------------------------------------------------------
+RUN mkdir -p "$(realpath /root)" && \
     kernel=$(kernel-install list --json pretty | jq -r '.[] | select(.has_kernel == true) | .version') && \
     DRACUT_NO_XATTR=1 dracut --force -v --zstd --reproducible --no-hostonly \
         --add "anaconda dmsquash-live livenet" \
         "/usr/lib/modules/${kernel}/initramfs.img" "${kernel}"
 
-RUN mkdir /etc/systemd/user/pipewire.service.d/
-COPY <<EOT /etc/systemd/user/pipewire.service.d/allowroot.conf
-[Unit]
-ConditionUser=
-EOT
+# Permite que o pipewire rode como root no ambiente live.
+RUN mkdir -p /etc/systemd/user/pipewire.service.d && \
+    printf '%s\n' '[Unit]' 'ConditionUser=' \
+        > /etc/systemd/user/pipewire.service.d/allowroot.conf
 
-RUN mkdir /etc/systemd/user/pipewire.socket.d/
-COPY <<EOT /etc/systemd/user/pipewire.socket.d/allowroot.conf
-[Unit]
-ConditionUser=
-EOT
+RUN mkdir -p /etc/systemd/user/pipewire.socket.d && \
+    printf '%s\n' '[Unit]' 'ConditionUser=' \
+        > /etc/systemd/user/pipewire.socket.d/allowroot.conf
